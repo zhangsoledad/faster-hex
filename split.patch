@@ -1,0 +1,21 @@
+--- a/src/decode.rs
++++ b/src/decode.rs
+@@ -395,7 +395,17 @@
+ #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
+ #[inline]
+ pub fn hex_decode_vec(src: &[u8]) -> Result<alloc::vec::Vec<u8>, Error> {
+-    hex_decode_vec_with_case(src, CheckCase::None)
++    if !src.len().is_multiple_of(2) {
++        return Err(Error::OddLength);
++    }
++    if src.len() <= 128 {
++        let mut bytes = alloc::vec![0; src.len() / 2];
++        hex_decode(src, &mut bytes)?;
++        return Ok(bytes);
++    }
++    let mut bytes = alloc::vec::Vec::with_capacity(src.len() / 2);
++    hex_decode_append(src, &mut bytes)?;
++    Ok(bytes)
+ }
+ 
+ /// Decodes the complete input into a new vector using a letter-case policy.

@@ -1,0 +1,14 @@
+--- a/src/decode.rs
++++ b/src/decode.rs
+@@ -427,6 +427,11 @@
+ ) -> Result<alloc::vec::Vec<u8>, Error> {
+     if !src.len().is_multiple_of(2) {
+         return Err(Error::OddLength);
++    }
++    if src.len() > 64 && check_case == CheckCase::None {
++        let mut bytes = alloc::vec::Vec::with_capacity(src.len() / 2);
++        hex_decode_append(src, &mut bytes)?;
++        return Ok(bytes);
+     }
+     let mut bytes = alloc::vec![0; src.len() / 2];
+     if bytes.len() > OWNED_DECODE_THRESHOLD {
