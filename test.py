@@ -63,6 +63,7 @@ def build(tag):
     for file in ['src/lib.rs','src/decode.rs','src/serde.rs','src/decode/append.rs']:
         p=lib/file
         if p.read_bytes()!=(src/file).read_bytes():shutil.copyfile(src/file,p)
+    if scenario=='align':shutil.copyfile(P/'align.rs',app/'main.rs')
     if scenario=='solo':shutil.copyfile(P/'solo.rs',app/'main.rs')
     if pref:
         if tag=='base':route='hex_decode(src,dst)'
@@ -86,6 +87,11 @@ def build(tag):
     out.chmod(0o755)
     return out
 bins={v:build(v) for v in variants}
+if scenario=='align':
+    for tag in bins:
+        print('Allocator',tag,flush=True)
+        sp.run([bins[tag]],check=True)
+    sys.exit()
 def one(tag,i):
     rows=sp.check_output(['hexprobe',str(i),*cases],executable=bins[tag],env=e,text=True)
     return {k:float(t) for k,t in [x.split() for x in rows.splitlines()]}

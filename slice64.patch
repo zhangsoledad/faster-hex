@@ -1,0 +1,41 @@
+--- a/src/decode.rs
++++ b/src/decode.rs
+@@ -395,7 +395,17 @@
+ #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
+ #[inline]
+ pub fn hex_decode_vec(src: &[u8]) -> Result<alloc::vec::Vec<u8>, Error> {
+-    hex_decode_vec_with_case(src, CheckCase::None)
++    if !src.len().is_multiple_of(2) {
++        return Err(Error::OddLength);
++    }
++    if src.len() <= 128 {
++        let mut bytes = alloc::vec![0; src.len() / 2];
++        hex_decode(src, &mut bytes)?;
++        return Ok(bytes);
++    }
++    let mut bytes = alloc::vec::Vec::with_capacity(src.len() / 2);
++    hex_decode_append(src, &mut bytes)?;
++    Ok(bytes)
+ }
+ 
+ /// Decodes the complete input into a new vector using a letter-case policy.
+@@ -715,7 +725,7 @@
+ /// ```
+ #[cfg(feature = "alloc")]
+ #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
+-#[inline]
++#[inline(always)]
+ pub fn hex_decode_append<'a>(
+     src: &[u8],
+     dst: &'a mut alloc::vec::Vec<u8>,
+--- a/src/decode/append.rs
++++ b/src/decode/append.rs
+@@ -28,7 +28,7 @@
+ //
+ // SAFETY: Callers must ensure `src.len() == dst.len() * 2`.
+ #[cfg(feature = "alloc")]
+-#[inline]
++#[inline(always)]
+ pub(super) unsafe fn decode_uninit(src: &[u8], dst: &mut [MaybeUninit<u8>]) -> Result<(), usize> {
+     debug_assert_eq!(dst.len().checked_mul(2), Some(src.len()));
+     if dst.len() < 8 {
