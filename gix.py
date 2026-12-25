@@ -62,13 +62,13 @@ json=["faster-hex/serde"]
 else:manifest+='[features]\njson=[]\n'
 (app/'Cargo.toml').write_text(manifest)
 def build(tag):
-    for file in ['src/lib.rs','src/decode.rs','src/serde.rs','src/decode/append.rs']:
+    for file in ['src/lib.rs','src/tests/guarded.rs','src/decode.rs','src/serde.rs','src/decode/append.rs']:
         p=lib/file
         if p.read_bytes()!=(src/file).read_bytes():shutil.copyfile(src/file,p)
     shutil.copyfile(root/('old' if tag=='base' else 'sized' if tag.endswith('siz') else 'direct'),root/'gix-hash/src/prefix.rs')
     shutil.copyfile(P/'gix.rs',app/'main.rs')
     patch=tag.removesuffix('siz')
-    if tag!='base':sp.run(['git','apply',str(P/(patch+'.patch'))],cwd=lib,check=True)
+    if tag!='base':sp.run(['git','apply','--include=src/**',str(P/(patch+'.patch'))],cwd=lib,check=True)
     sp.run(['cargo','build','--quiet','--profile',profile],cwd=app,env=e,check=True)
     out=root/(profile+'-'+tag)
     shutil.copyfile(app/'target'/profile/'hexprobe',out)

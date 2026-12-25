@@ -1,0 +1,54 @@
+--- a/src/decode.rs
++++ b/src/decode.rs
+@@ -395,7 +395,26 @@
+ #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
+ #[inline]
+ pub fn hex_decode_vec(src: &[u8]) -> Result<alloc::vec::Vec<u8>, Error> {
+-    hex_decode_vec_with_case(src, CheckCase::None)
++    if !src.len().is_multiple_of(2) {
++        return Err(Error::OddLength);
++    }
++    let len = src.len() / 2;
++    // Keep small buffers on the checked path. The spare-capacity loop pays
++    // off once there are at least two full 64-byte output blocks.
++    if len < 128 {
++        let mut bytes = alloc::vec![0; len];
++        hex_decode(src, &mut bytes)?;
++        return Ok(bytes);
++    }
++    decode_vec_large(src)
++}
++
++// Keep the append loop out of short callers.
++#[cfg(feature = "alloc")]
++fn decode_vec_large(src: &[u8]) -> Result<alloc::vec::Vec<u8>, Error> {
++    let mut bytes = alloc::vec::Vec::with_capacity(src.len() / 2);
++    hex_decode_append(src, &mut bytes)?;
++    Ok(bytes)
+ }
+ 
+ /// Decodes the complete input into a new vector using a letter-case policy.
+--- a/tests/allocations.rs
++++ b/tests/allocations.rs
+@@ -257,6 +257,9 @@
+         assert_eq!(error, Err(faster_hex::Error::OddLength));
+         assert_eq!(count, 0);
+         assert_eq!(empty.capacity(), 0);
++        let (owned, count) = measure(|| faster_hex::hex_decode_vec(expected.as_bytes()));
++        assert_eq!(owned.unwrap(), bytes);
++        assert_eq!(count, 1);
+         let (error, count) = measure(|| faster_hex::hex_decode_vec(b"g"));
+         assert_eq!(error, Err(faster_hex::Error::OddLength));
+         assert_eq!(count, 0);
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,4 +1,9 @@
+ # Changelog
++
++## Unreleased
++
++- `hex_decode_vec` now decodes large inputs directly into spare capacity and
++  skips validated blocks when locating an invalid digit.
+ 
+ ## 2.2.0
+ 

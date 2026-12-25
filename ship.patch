@@ -6,8 +6,8 @@
 +## Unreleased
 +
 +- Add `hex_decode_prefix` for hash prefixes with an odd or even digit count.
-+- `hex_decode_vec` now writes directly into spare capacity and skips validated
-+  blocks when locating an invalid digit.
++- `hex_decode_vec` now decodes large inputs directly into spare capacity and
++  skips validated blocks when locating an invalid digit.
  
  ## 2.2.0
  
@@ -64,7 +64,7 @@
 +    } else {
 +        let bytes = result.unwrap();
 +        assert_eq!(bytes.len(), required);
-+        for (pair, &byte) in input.chunks(2).zip(bytes) {
++        for (pair, &byte) in input.chunks(2).zip(bytes.iter()) {
 +            let high = digit(pair[0], CheckCase::None).unwrap();
 +            let low = digit(*pair.get(1).unwrap_or(&b'0'), CheckCase::None).unwrap();
 +            assert_eq!(byte, high << 4 | low);
@@ -151,7 +151,7 @@
  /// Decodes all of `src` into `dst` using an explicit letter-case policy.
  ///
  /// The size, borrowing and destination-preservation guarantees are identical to
-@@ -395,7 +441,12 @@
+@@ -395,7 +441,26 @@
  #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
  #[inline]
  pub fn hex_decode_vec(src: &[u8]) -> Result<alloc::vec::Vec<u8>, Error> {
@@ -159,46 +159,26 @@
 +    if !src.len().is_multiple_of(2) {
 +        return Err(Error::OddLength);
 +    }
++    let len = src.len() / 2;
++    // Keep small buffers on the checked path. The spare-capacity loop pays
++    // off once there are at least two full 64-byte output blocks.
++    if len < 128 {
++        let mut bytes = alloc::vec![0; len];
++        hex_decode(src, &mut bytes)?;
++        return Ok(bytes);
++    }
++    decode_vec_large(src)
++}
++
++// Keep the append loop out of short callers.
++#[cfg(feature = "alloc")]
++fn decode_vec_large(src: &[u8]) -> Result<alloc::vec::Vec<u8>, Error> {
 +    let mut bytes = alloc::vec::Vec::with_capacity(src.len() / 2);
 +    hex_decode_append(src, &mut bytes)?;
 +    Ok(bytes)
  }
  
  /// Decodes the complete input into a new vector using a letter-case policy.
-@@ -715,7 +766,8 @@
- /// ```
- #[cfg(feature = "alloc")]
- #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
--#[inline]
-+// Let owned decoding fold away the repeated length and capacity checks.
-+#[inline(always)]
- pub fn hex_decode_append<'a>(
-     src: &[u8],
-     dst: &'a mut alloc::vec::Vec<u8>,
---- a/src/decode/append.rs
-+++ b/src/decode/append.rs
-@@ -1,4 +1,4 @@
--//! Spare-capacity decoding for [`crate::hex_decode_append`].
-+//! Spare-capacity decoding for owned and appended bytes.
- //!
- //! Writes decoded bytes directly into uninitialized destination capacity without
- //! zero-filling first, returning the starting input offset of the first failing
-@@ -22,13 +22,14 @@
- use super::{x86, CheckCase};
- use super::{NIL, UNHEX};
- 
-+// Inline dispatch with the append boundary so short calls avoid a separate stack frame.
- // Decodes `src` into `dst`. Returns `Ok(())` only after initializing every element
- // of `dst`. On `Err(from)`, `from` is even, `from <= src.len()`, `src[..from]` is
- // valid, and `dst[..from / 2]` is already initialized.
- //
- // SAFETY: Callers must ensure `src.len() == dst.len() * 2`.
- #[cfg(feature = "alloc")]
--#[inline]
-+#[inline(always)]
- pub(super) unsafe fn decode_uninit(src: &[u8], dst: &mut [MaybeUninit<u8>]) -> Result<(), usize> {
-     debug_assert_eq!(dst.len().checked_mul(2), Some(src.len()));
-     if dst.len() < 8 {
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -24,6 +24,7 @@
@@ -209,18 +189,20 @@
  //! | Decode an exact-length array | [`hex_decode_array`], [`hex_decode_array_with_case`] |
  //! | Format borrowed bytes into text | [`Hex`] with [`Display`](core::fmt::Display), [`LowerHex`](core::fmt::LowerHex) or [`UpperHex`](core::fmt::UpperHex) |
  //! | Write raw hex digits directly to any [`fmt::Write`](core::fmt::Write) | [`Hex::write_to`], [`Hex::write_upper_to`], [`LeadingDigits::write_to`], [`LeadingDigits::write_upper_to`] |
-@@ -41,8 +42,9 @@
+@@ -41,9 +42,10 @@
  //! # Conversion contracts
  //!
  //! Encoding writes two ASCII digits per input byte. Decoding consumes the complete
 -//! input and requires an even number of ASCII hex digits. Both preserve leading
 -//! zeroes and byte order; neither treats the input as an integer. Slice and owned
+-//! decoders reject `0x` prefixes, whitespace, separators and non-ASCII characters.
 +//! input in pairs. Only [`hex_decode_prefix`] accepts an unpaired final digit
 +//! and fills the low nibble with zero. Both directions preserve leading zeroes
-+//! and byte order. Slice and owned
- //! decoders reject `0x` prefixes, whitespace, separators and non-ASCII characters.
++//! and byte order. Slice and owned decoders reject `0x` prefixes, whitespace,
++//! separators and non-ASCII characters.
  //! Serde adapters have their own explicit prefix policies.
  //!
+ //! Successful slice conversions return exactly the written prefix, borrowing only
 @@ -51,7 +53,7 @@
  //! succeed. Every slice conversion error preserves the entire destination, even
  //! when invalid input occurs after a long valid prefix.

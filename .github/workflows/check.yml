@@ -1,4 +1,4 @@
-name: Check allocator and known lengths
+name: Check bounded Vec and prefix candidates
 on: push
 permissions:
   contents: read
@@ -35,11 +35,36 @@ jobs:
       - uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0
         with:
           toolchain: 1.95.0
-      - run: python3 -u lab/test.py ${{ matrix.profile }} align 1 base one slice64
-      - run: python3 -u lab/test.py ${{ matrix.profile }} solo 16 base slice64 bounded mid
-      - run: python3 -u lab/test.py ${{ matrix.profile }} serde 17 base slice64 bounded mid
-      - run: python3 -u lab/test.py ${{ matrix.profile }} check 17 base slice64 bounded mid
+      - run: python3 -u lab/test.py ${{ matrix.profile }} solo 21 base delivery ship
+      - run: python3 -u lab/test.py ${{ matrix.profile }} check 19 base delivery ship
+      - run: python3 -u lab/test.py ${{ matrix.profile }} serde 20 base delivery ship
+      - run: python3 lab/gixsetup.py
+      - run: python3 -u lab/gix.py ${{ matrix.profile }} prefix 16 base ship single singlecold
+      - run: python3 -u lab/test.py ${{ matrix.profile }} even 15 base ship single singlecold
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: pairs-${{ matrix.profile }}
           path: "*.json"
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: lab
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: nervosnetwork/faster-hex
+          ref: 4faf3e65811acb25cacba75a70a9400e2c936d03
+          path: base
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0
+        with:
+          toolchain: 1.95.0
+      - working-directory: base
+        run: |
+          git apply ../lab/ship.patch
+          cargo test --all-features
+          cargo test --no-default-features
+          cargo test --no-default-features --features alloc

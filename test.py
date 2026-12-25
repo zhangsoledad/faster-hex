@@ -60,7 +60,7 @@ json=["faster-hex/serde"]
 else:manifest+='[features]\njson=[]\n'
 (app/'Cargo.toml').write_text(manifest)
 def build(tag):
-    for file in ['src/lib.rs','src/decode.rs','src/serde.rs','src/decode/append.rs']:
+    for file in ['src/lib.rs','src/tests/guarded.rs','src/decode.rs','src/serde.rs','src/decode/append.rs']:
         p=lib/file
         if p.read_bytes()!=(src/file).read_bytes():shutil.copyfile(src/file,p)
     if scenario=='align':shutil.copyfile(P/'align.rs',app/'main.rs')
@@ -80,7 +80,7 @@ def build(tag):
     Ok(&mut dst[..=n/2])"""
         else:route='faster_hex::hex_decode_prefix(src,dst)'
         (app/'main.rs').write_text((P/'prefix.rs').read_text().replace('ROUTE',route))
-    if tag not in ['base','pad','manual']:sp.run(['git','apply',str(P/(tag+'.patch'))],cwd=lib,check=True)
+    if tag not in ['base','pad','manual']:sp.run(['git','apply','--include=src/**',str(P/(tag+'.patch'))],cwd=lib,check=True)
     sp.run(['cargo','build','--quiet','--profile',profile],cwd=app,env=e,check=True)
     out=root/(profile+'-'+tag)
     shutil.copyfile(app/'target'/profile/'hexprobe',out)
