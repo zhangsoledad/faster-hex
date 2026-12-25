@@ -1,0 +1,103 @@
+--- a/src/decode.rs
++++ b/src/decode.rs
+@@ -230,6 +230,58 @@
+ #[inline]
+ pub fn hex_decode<'a>(src: &[u8], dst: &'a mut [u8]) -> Result<&'a mut [u8], Error> {
+     hex_decode_with_case(src, dst, CheckCase::None)
++}
++
++/// Decodes a mixed-case hex prefix, allowing a final unpaired digit.
++///
++/// Each pair produces one byte. An unpaired digit occupies the high half of
++/// the final byte and the low half is zero. Keep `src.len()` to distinguish
++/// prefixes such as `abc` and `abc0`, which decode to the same bytes.
++///
++/// Returns only the written part of `dst`. Spare bytes and the entire
++/// destination on error are left unchanged. Empty input succeeds.
++///
++/// # Errors
++///
++/// Returns [`Error::OutputTooSmall`] if `dst` has fewer than
++/// `src.len().div_ceil(2)` bytes. Otherwise, returns [`Error::InvalidChar`]
++/// for the first invalid byte. Only ASCII hex digits are accepted, without `0x`.
++///
++/// ```
++/// let mut dst = [0; 2];
++/// let bytes = faster_hex::hex_decode_prefix(b"aBc", &mut dst)?;
++/// assert_eq!(bytes, [0xab, 0xc0]);
++/// assert_eq!(faster_hex::Hex::new(bytes).leading_digits(3).to_string(), "abc");
++/// # Ok::<(), faster_hex::Error>(())
++/// ```
++#[inline(always)]
++pub fn hex_decode_prefix<'a>(src: &[u8], dst: &'a mut [u8]) -> Result<&'a mut [u8], Error> {
++    if src.len().is_multiple_of(2) {
++        return hex_decode(src, dst);
++    }
++    core::hint::cold_path();
++    decode_odd(src, dst)
++}
++
++#[inline(never)]
++fn decode_odd<'a>(src: &[u8],dst:&'a mut [u8])->Result<&'a mut [u8],Error> {
++    let pairs = src.len() / 2;
++    let required = pairs + 1;
++    let dst = dst
++        .get_mut(..required)
++        .ok_or(Error::OutputTooSmall { required })?;
++    let index = pairs * 2;
++    let byte = src[index];
++    let even = &src[..index];
++    let last = UNHEX4[usize::from(byte)];
++    if last == NIL {
++        // Report earlier errors without committing the valid pairs.
++        validate::diagnose_invalid(even)?;
++        return Err(Error::InvalidChar { index, byte });
++    }
++    hex_decode(even, &mut dst[..pairs])?;
++    dst[pairs] = last;
++    Ok(dst)
+ }
+ 
+ /// Decodes all of `src` into `dst` using an explicit letter-case policy.
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -24,6 +24,7 @@
+ //! | --- | --- |
+ //! | Encode into a byte buffer | [`hex_encode`], [`hex_encode_upper`], [`hex_encode_uninit`], [`hex_encode_upper_uninit`] |
+ //! | Decode into a byte buffer | [`hex_decode`], [`hex_decode_with_case`] |
++//! | Decode a prefix with any digit count | [`hex_decode_prefix`] |
+ //! | Decode an exact-length array | [`hex_decode_array`], [`hex_decode_array_with_case`] |
+ //! | Format borrowed bytes into text | [`Hex`] with [`Display`](core::fmt::Display), [`LowerHex`](core::fmt::LowerHex) or [`UpperHex`](core::fmt::UpperHex) |
+ //! | Write raw hex digits directly to any [`fmt::Write`](core::fmt::Write) | [`Hex::write_to`], [`Hex::write_upper_to`], [`LeadingDigits::write_to`], [`LeadingDigits::write_upper_to`] |
+@@ -41,9 +42,10 @@
+ //! # Conversion contracts
+ //!
+ //! Encoding writes two ASCII digits per input byte. Decoding consumes the complete
+-//! input and requires an even number of ASCII hex digits. Both preserve leading
+-//! zeroes and byte order; neither treats the input as an integer. Slice and owned
+-//! decoders reject `0x` prefixes, whitespace, separators and non-ASCII characters.
++//! input in pairs. Only [`hex_decode_prefix`] accepts an unpaired final digit
++//! and fills the low nibble with zero. Both directions preserve leading zeroes
++//! and byte order. Slice and owned decoders reject `0x` prefixes, whitespace,
++//! separators and non-ASCII characters.
+ //! Serde adapters have their own explicit prefix policies.
+ //!
+ //! Successful slice conversions return exactly the written prefix, borrowing only
+@@ -51,7 +53,7 @@
+ //! succeed. Every slice conversion error preserves the entire destination, even
+ //! when invalid input occurs after a long valid prefix.
+ //!
+-//! [`Error`] exposes byte positions and required or exact lengths. Slice decoding
++//! [`Error`] exposes byte positions and required or exact lengths. [`hex_decode`]
+ //! checks odd input, destination capacity, then characters. Array decoding checks
+ //! odd input, exact decoded length, then characters. Each function documents its
+ //! full error contract. [`hex_check`] checks characters only and can accept odd
+@@ -203,7 +205,7 @@
+ 
+ pub use crate::decode::{
+     hex_check, hex_check_with_case, hex_decode, hex_decode_array, hex_decode_array_with_case,
+-    hex_decode_with_case, hex_validate, CheckCase,
++    hex_decode_prefix, hex_decode_with_case, hex_validate, CheckCase,
+ };
+ pub use crate::encode::{hex_encode, hex_encode_uninit, hex_encode_upper, hex_encode_upper_uninit};
+ 
