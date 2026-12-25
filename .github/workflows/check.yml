@@ -1,4 +1,4 @@
-name: Check isolated callers and prefix dispatch
+name: Measure owned buffers and actual hash prefix calls
 on: push
 permissions:
   contents: read
@@ -21,13 +21,26 @@ jobs:
           ref: 4faf3e65811acb25cacba75a70a9400e2c936d03
           path: base
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: GitoxideLabs/gitoxide
+          ref: 63cff37e505011e6bc66c72b54c78e8a17918852
+          path: gitoxide
+          sparse-checkout: |
+            gix-hash
+            gix-utils
+            gix-error
+            gix-macros
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0
         with:
           toolchain: 1.95.0
-      - run: python3 -u lab/test.py ${{ matrix.profile }} solo 20 base lean
-      - run: CASES='v20 v32 j20 j32 e32 b32 c32' python3 -u lab/test.py ${{ matrix.profile }} serde 20 base lean
-      - run: python3 -u lab/test.py ${{ matrix.profile }} even 12 base short paired shorter front word
-      - run: python3 -u lab/test.py ${{ matrix.profile }} prefix 10 pad paired front word
+      - run: python3 -u lab/test.py ${{ matrix.profile }} solo 20 base one clean
+      - run: python3 -u lab/test.py ${{ matrix.profile }} check 17 base one clean
+      - run: python3 -u lab/test.py ${{ matrix.profile }} serde 17 base one clean
+      - run: python3 lab/gixsetup.py
+      - run: python3 -u lab/gix.py ${{ matrix.profile }} prefix 15 base clean early splitout
+      - run: python3 -u lab/test.py ${{ matrix.profile }} even 14 base clean early splitout
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: pairs-${{ matrix.profile }}

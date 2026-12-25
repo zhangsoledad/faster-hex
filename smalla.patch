@@ -1,0 +1,27 @@
+--- a/src/decode.rs
++++ b/src/decode.rs
+@@ -393,9 +393,22 @@
+ /// ```
+ #[cfg(feature = "alloc")]
+ #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
+-#[inline]
++#[inline(always)]
+ pub fn hex_decode_vec(src: &[u8]) -> Result<alloc::vec::Vec<u8>, Error> {
+-    hex_decode_vec_with_case(src, CheckCase::None)
++    if src.len() <= 64 {
++        return hex_decode_vec_with_case(src, CheckCase::None);
++    }
++    decode_vec_large(src)
++}
++
++#[cfg(feature = "alloc")]
++fn decode_vec_large(src: &[u8]) -> Result<alloc::vec::Vec<u8>, Error> {
++    if !src.len().is_multiple_of(2) {
++        return Err(Error::OddLength);
++    }
++    let mut bytes = alloc::vec::Vec::with_capacity(src.len() / 2);
++    hex_decode_append(src, &mut bytes)?;
++    Ok(bytes)
+ }
+ 
+ /// Decodes the complete input into a new vector using a letter-case policy.

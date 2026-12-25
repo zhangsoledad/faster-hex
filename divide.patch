@@ -1,0 +1,26 @@
+--- a/src/decode.rs
++++ b/src/decode.rs
+@@ -428,6 +428,9 @@
+     if !src.len().is_multiple_of(2) {
+         return Err(Error::OddLength);
+     }
++    if src.len() > 64 && check_case == CheckCase::None {
++        return decode_vec_large(src);
++    }
+     let mut bytes = alloc::vec![0; src.len() / 2];
+     if bytes.len() > OWNED_DECODE_THRESHOLD {
+         // SAFETY: `src.len()` is even and `bytes.len() == src.len() / 2`.
+@@ -435,6 +438,13 @@
+     } else {
+         hex_decode_with_case(src, &mut bytes, check_case)?;
+     }
++    Ok(bytes)
++}
++
++#[cfg(feature = "alloc")]
++fn decode_vec_large(src: &[u8]) -> Result<alloc::vec::Vec<u8>, Error> {
++    let mut bytes = alloc::vec::Vec::with_capacity(src.len() / 2);
++    hex_decode_append(src, &mut bytes)?;
+     Ok(bytes)
+ }
+ 

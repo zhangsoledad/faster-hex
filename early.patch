@@ -1,0 +1,104 @@
+--- a/src/decode.rs
++++ b/src/decode.rs
+@@ -232,6 +232,56 @@
+     hex_decode_with_case(src, dst, CheckCase::None)
+ }
+ 
++/// Decodes a mixed-case hex prefix, allowing a final unpaired digit.
++///
++/// Each pair produces one byte. An unpaired digit occupies the high half of
++/// the final byte and the low half is zero. Keep `src.len()` to distinguish
++/// prefixes such as `abc` and `abc0`, which decode to the same bytes.
++///
++/// Returns only the written part of `dst`. Spare bytes and the entire
++/// destination on error are left unchanged. Empty input succeeds.
++///
++/// # Errors
++///
++/// Returns [`Error::OutputTooSmall`] if `dst` has fewer than
++/// `src.len().div_ceil(2)` bytes, then [`Error::InvalidChar`] for the first
++/// invalid byte. The input must contain only ASCII hex digits, without `0x`.
++///
++/// ```
++/// let mut dst = [0; 2];
++/// let bytes = faster_hex::hex_decode_prefix(b"aBc", &mut dst)?;
++/// assert_eq!(bytes, [0xab, 0xc0]);
++/// assert_eq!(faster_hex::Hex::new(bytes).leading_digits(3).to_string(), "abc");
++/// # Ok::<(), faster_hex::Error>(())
++/// ```
++#[inline(always)]
++pub fn hex_decode_prefix<'a>(src: &[u8], dst: &'a mut [u8]) -> Result<&'a mut [u8], Error> {
++    if src.len().is_multiple_of(2) {
++        return hex_decode(src, dst);
++    }
++    let required = src.len().div_ceil(2);
++    let dst = dst.get_mut(..required).ok_or(Error::OutputTooSmall { required })?;
++    let index = src.len() - 1;
++    let last = UNHEX[usize::from(src[index])];
++    let even = &src[..index];
++    if last == NIL {
++        return Err(invalid_tail(even, src[index]));
++    }
++    let pairs = even.len() / 2;
++    hex_decode(even, &mut dst[..pairs])?;
++    dst[pairs] = last << 4;
++    Ok(dst)
++}
++
++// An invalid last digit must not hide an earlier error or commit any bytes.
++#[cold]
++fn invalid_tail(even: &[u8], byte: u8) -> Error {
++    validate::diagnose_invalid(even).err().unwrap_or(Error::InvalidChar {
++        index: even.len(),
++        byte,
++    })
++}
++
+ /// Decodes all of `src` into `dst` using an explicit letter-case policy.
+ ///
+ /// The size, borrowing and destination-preservation guarantees are identical to
+@@ -395,7 +445,12 @@
+ #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
+ #[inline]
+ pub fn hex_decode_vec(src: &[u8]) -> Result<alloc::vec::Vec<u8>, Error> {
+-    hex_decode_vec_with_case(src, CheckCase::None)
++    if !src.len().is_multiple_of(2) {
++        return Err(Error::OddLength);
++    }
++    let mut bytes = alloc::vec::Vec::with_capacity(src.len() / 2);
++    hex_decode_append(src, &mut bytes)?;
++    Ok(bytes)
+ }
+ 
+ /// Decodes the complete input into a new vector using a letter-case policy.
+@@ -715,7 +770,7 @@
+ /// ```
+ #[cfg(feature = "alloc")]
+ #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
+-#[inline]
++#[inline(always)]
+ pub fn hex_decode_append<'a>(
+     src: &[u8],
+     dst: &'a mut alloc::vec::Vec<u8>,
+--- a/src/decode/append.rs
++++ b/src/decode/append.rs
+@@ -28,7 +28,7 @@
+ //
+ // SAFETY: Callers must ensure `src.len() == dst.len() * 2`.
+ #[cfg(feature = "alloc")]
+-#[inline]
++#[inline(always)]
+ pub(super) unsafe fn decode_uninit(src: &[u8], dst: &mut [MaybeUninit<u8>]) -> Result<(), usize> {
+     debug_assert_eq!(dst.len().checked_mul(2), Some(src.len()));
+     if dst.len() < 8 {
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -203,7 +203,7 @@
+ 
+ pub use crate::decode::{
+     hex_check, hex_check_with_case, hex_decode, hex_decode_array, hex_decode_array_with_case,
+-    hex_decode_with_case, hex_validate, CheckCase,
++    hex_decode_prefix, hex_decode_with_case, hex_validate, CheckCase,
+ };
+ pub use crate::encode::{hex_encode, hex_encode_uninit, hex_encode_upper, hex_encode_upper_uninit};
+ 
