@@ -1,0 +1,39 @@
+--- a/src/decode.rs
++++ b/src/decode.rs
+@@ -393,9 +393,13 @@
+ /// ```
+ #[cfg(feature = "alloc")]
+ #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
+-#[inline]
+ pub fn hex_decode_vec(src: &[u8]) -> Result<alloc::vec::Vec<u8>, Error> {
+-    hex_decode_vec_with_case(src, CheckCase::None)
++    if !src.len().is_multiple_of(2) {
++        return Err(Error::OddLength);
++    }
++    let mut bytes = alloc::vec::Vec::with_capacity(src.len() / 2);
++    hex_decode_append(src, &mut bytes)?;
++    Ok(bytes)
+ }
+ 
+ /// Decodes the complete input into a new vector using a letter-case policy.
+--- a/src/serde.rs
++++ b/src/serde.rs
+@@ -4,7 +4,7 @@
+ 
+ mod internal {
+     use crate::{
+-        decode::{hex_decode_array_with_case, hex_decode_with_case, CheckCase},
++        decode::{hex_decode_array_with_case, hex_decode_vec, hex_decode_with_case, CheckCase},
+         encode::encode,
+     };
+     use alloc::{borrow::Cow, string::String, vec, vec::Vec};
+@@ -138,6 +138,9 @@
+             return Err(E::custom(format_args!(
+                 "expected at most {max_bytes} decoded bytes, got {len}"
+             )));
++        }
++        if case == CheckCase::None {
++            return hex_decode_vec(text.as_bytes()).map_err(E::custom);
+         }
+         let mut bytes = vec![0; len];
+         hex_decode_with_case(text.as_bytes(), &mut bytes, case).map_err(E::custom)?;

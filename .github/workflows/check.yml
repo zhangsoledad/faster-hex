@@ -24,8 +24,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0
         with:
           toolchain: 1.95.0
-      - run: python3 -u lab/test.py ${{ matrix.profile }} check 17 base arm inline invec new
-      - run: python3 -u lab/test.py ${{ matrix.profile }} serde 15 base arm armser inser
+      - run: python3 -u lab/test.py ${{ matrix.profile }} check 16 base lean one
+      - run: python3 -u lab/test.py ${{ matrix.profile }} serde 16 base lean leanser one oneser
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: pairs-${{ matrix.profile }}
