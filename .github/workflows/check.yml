@@ -1,4 +1,4 @@
-name: Isolate append dispatch in independent callers
+name: Measure prefix decoding independently against 2.2.0
 on: push
 permissions:
   contents: read
@@ -21,16 +21,56 @@ jobs:
           ref: 4faf3e65811acb25cacba75a70a9400e2c936d03
           path: base
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: GitoxideLabs/gitoxide
+          ref: 63cff37e505011e6bc66c72b54c78e8a17918852
+          path: gitoxide
+          sparse-checkout: |
+            gix-hash
+            gix-utils
+            gix-error
+            gix-macros
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0
         with:
           toolchain: 1.95.0
-      - run: CASES='p8 p16 p20 p32 p64 p65 p512 d32 a32' python3 -u lab/test.py ${{ matrix.profile }} reuse 31 base delivery fused local
-      - run: python3 -u lab/test.py ${{ matrix.profile }} plainjson 18 base delivery fused
-      - run: for b in stage/reuse/${{ matrix.profile }}-{base,delivery,fused,local} stage/plainjson/${{ matrix.profile }}-{base,delivery,fused}; do objcopy -O binary --only-section=.text "$b" "$b.code"; sha256sum "$b.code"; done
-      - run: python3 -u lab/test.py ${{ matrix.profile }} within 1 fused
-      - run: CASES='p8 p16 p20 p32 p64 p65 p512 d32 a32 v8 v16 v20 v32 v64 v65 v128 v512 v4096 v65536 t512' python3 -u lab/test.py ${{ matrix.profile }} check 24 base delivery fused
-      - run: python3 -u lab/test.py ${{ matrix.profile }} solo 23 base delivery fused
+      - run: python3 -u lab/test.py ${{ matrix.profile }} even 25 base prefixstrict prefixonly ship
+      - run: |
+          for b in stage/prefix/${{ matrix.profile }}-{base,prefixstrict,prefixonly,ship}; do
+            objcopy -O binary --only-section=.text "$b" "$b.code"
+            sha256sum "$b.code"
+            objdump -d -C "$b" | sed -n '/<hexprobe::timed>:/,/^$/p' > "$b.asm"
+          done
+      - run: CASES='p8 p16 p20 p32 p64 p512 d32 a32' python3 -u lab/test.py ${{ matrix.profile }} reuse 19 base prefixonly
+      - run: python3 lab/gixsetup.py
+      - run: python3 -u lab/gix.py ${{ matrix.profile }} prefix 19 base prefixonly ship
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: pairs-${{ matrix.profile }}
-          path: "*.json"
+          path: |
+            *.json
+            stage/prefix/*.asm
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: lab
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: nervosnetwork/faster-hex
+          ref: 4faf3e65811acb25cacba75a70a9400e2c936d03
+          path: base
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d1031067263f94b142dd6c0ce24c5eb9d02d52a0
+        with:
+          toolchain: 1.95.0
+      - working-directory: base
+        run: |
+          git apply ../lab/prefixonly.patch
+          cargo test --all-features
+          cargo test --no-default-features
+          cargo test --no-default-features --features alloc

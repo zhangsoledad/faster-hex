@@ -70,7 +70,7 @@ def build(tag):
     if scenario=='plainjson':shutil.copyfile(P/'jsononly.rs',app/'main.rs')
     if scenario=='solo':shutil.copyfile(P/'solo.rs',app/'main.rs')
     if pref:
-        if tag=='base':route='hex_decode(src,dst)'
+        if tag in ('base','prefixstrict'):route='hex_decode(src,dst)'
         elif tag=='pad':route="""if src.len().is_multiple_of(2){return hex_decode(src,dst);}
     let mut buf = [0u8;64];
     buf[..src.len()].copy_from_slice(src);
@@ -84,7 +84,7 @@ def build(tag):
     Ok(&mut dst[..=n/2])"""
         else:route='faster_hex::hex_decode_prefix(src,dst)'
         (app/'main.rs').write_text((P/'prefix.rs').read_text().replace('ROUTE',route))
-    if tag not in ['base','pad','manual']:sp.run(['git','apply','--include=src/**',str(P/(tag+'.patch'))],cwd=lib,check=True)
+    if tag not in ['base','pad','manual']:sp.run(['git','apply','--include=src/**',str(P/(('prefixonly' if tag=='prefixstrict' else tag)+'.patch'))],cwd=lib,check=True)
     sp.run(['cargo','build','--quiet','--profile',profile],cwd=app,env=e,check=True)
     out=root/(profile+'-'+tag)
     shutil.copyfile(app/'target'/profile/'hexprobe',out)

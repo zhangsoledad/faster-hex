@@ -1,0 +1,325 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1,4 +1,8 @@
+ # Changelog
++
++## Unreleased
++
++- Add `hex_decode_prefix` for hash prefixes with an odd or even digit count.
+ 
+ ## 2.2.0
+ 
+diff --git a/README.md b/README.md
+index d9a2159..7134502 100644
+--- a/README.md
++++ b/README.md
+@@ -40,13 +40,17 @@ four input bytes and produce `deadbee`. Zero selects an empty prefix.
+ 
+ | Task | Full value | Prefix |
+ | --- | --- | --- |
++| Decode ASCII digits | `hex_decode(text, dst)` | `hex_decode_prefix(text, dst)` |
+ | Encode into `&mut [u8]` | `hex_encode(bytes, dst)` | `prefix.encode_to(dst)` |
+ | Encode into `&mut [MaybeUninit<u8>]` | `hex_encode_uninit(bytes, dst)` | `prefix.encode_to_uninit(dst)` |
+ | Write raw digits to `fmt::Write` | `hex.write_to(out)` | `prefix.write_to(out)` |
+ | Apply formatting flags | `write!(out, "{hex:#X}")` | `write!(out, "{prefix:#X}")` |
+ | Compare ASCII hex without a buffer | `hex.eq_with_case(text, case)` | `prefix.eq_with_case(text, case)` |
+ 
+-Each digit needs one byte. Writing into `Vec::spare_capacity_mut()` returns
++`hex_decode_prefix` fills a missing low nibble with zero. Keep the digit count
++to distinguish `abc` from `abc0`. Both decode to `[0xab, 0xc0]`.
++
++Each encoded digit needs one byte. Writing into `Vec::spare_capacity_mut()` returns
+ a usable `&mut str` and leaves the vector's length unchanged.
+ 
+ If `n` exceeds the available digits, the prefix covers the whole input.
+diff --git a/ci/consumer.rs b/ci/consumer.rs
+index 96da5bc..ee8115f 100644
+--- a/ci/consumer.rs
++++ b/ci/consumer.rs
+@@ -81,6 +81,7 @@ const _: Encode = faster_hex::hex_encode_upper;
+ const _: EncodeUninit = faster_hex::hex_encode_uninit;
+ const _: EncodeUninit = faster_hex::hex_encode_upper_uninit;
+ const _: Decode = faster_hex::hex_decode;
++const _: Decode = faster_hex::hex_decode_prefix;
+ const _: DecodeCase = faster_hex::hex_decode_with_case;
+ const _: fn(&[u8]) -> bool = faster_hex::hex_check;
+ const _: fn(&[u8]) -> Result<(), Error> = faster_hex::hex_validate;
+diff --git a/fuzz/common.rs b/fuzz/common.rs
+index 13e4df8..9ca4922 100644
+--- a/fuzz/common.rs
++++ b/fuzz/common.rs
+@@ -1,6 +1,6 @@
+ use faster_hex::{
+-    hex_check_with_case, hex_decode_with_case, hex_encode, hex_encode_uninit, hex_encode_upper,
+-    hex_encode_upper_uninit, hex_validate, CheckCase, Error, Hex,
++    hex_check_with_case, hex_decode_prefix, hex_decode_with_case, hex_encode, hex_encode_uninit,
++    hex_encode_upper, hex_encode_upper_uninit, hex_validate, CheckCase, Error, Hex,
+ };
+ use std::mem::MaybeUninit;
+ 
+@@ -80,6 +80,35 @@ pub fn exercise(data: &[u8]) {
+         assert!(output.iter().all(|b| *b == 0xa5));
+     }
+ 
++    let required = input.len().div_ceil(2);
++    let mut output = vec![0xa5; target_offset + destination_len + 32];
++    let result = hex_decode_prefix(
++        input,
++        &mut output[target_offset..target_offset + destination_len],
++    );
++    let written = if destination_len < required {
++        assert!(matches!(result, Err(Error::OutputTooSmall { required: n, .. }) if n == required));
++        0
++    } else if let Some(index) = input.iter().position(|&b| !b.is_ascii_hexdigit()) {
++        assert!(
++            matches!(result, Err(Error::InvalidChar { index: i, byte, .. }) if i == index && byte == input[index])
++        );
++        0
++    } else {
++        let bytes = result.unwrap();
++        assert_eq!(bytes.len(), required);
++        for (pair, &byte) in input.chunks(2).zip(bytes.iter()) {
++            let high = digit(pair[0], CheckCase::None).unwrap();
++            let low = digit(*pair.get(1).unwrap_or(&b'0'), CheckCase::None).unwrap();
++            assert_eq!(byte, high << 4 | low);
++        }
++        required
++    };
++    assert!(output[..target_offset]
++        .iter()
++        .chain(&output[target_offset + written..])
++        .all(|&b| b == 0xa5));
++
+     // Each fuzzer input also drives valid scalar/SIMD conversion in both cases.
+     for upper in [false, true] {
+         let mut encoded = vec![0xff; target_offset + input.len() * 2 + 32];
+diff --git a/fuzz/seed.py b/fuzz/seed.py
+index 9bde758..45a4190 100644
+--- a/fuzz/seed.py
++++ b/fuzz/seed.py
+@@ -18,11 +18,14 @@ for length in [0, 1, 2, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 95, 96,
+         # Deliberately independent alignment and capacity controls.
+         header = bytes([length % 64, (length * 7) % 64]) + length.to_bytes(2, "little")
+         (core / f"{kind}-{length}").write_bytes(header + data)
++    if length:
++        (core / f"prefix-{length}").write_bytes(header + raw.hex().encode()[:-1])
+     for position in {0, max(0, length - 1), length // 2}:
+         data = bytearray(b"aB" * length)
+         if data:
+             data[position] = 255
+         (core / f"invalid-{length}-{position}").write_bytes(bytes([1, 63]) + length.to_bytes(2, "little") + data)
++(core / "prefix-first-error").write_bytes(bytes([1, 7, 2, 0]) + b"zzg")
+ # Exercise every length selector and invalid-byte value in the shared core
+ # harness, including short inputs that it expands to multi-block payloads.
+ for control in range(256):
+diff --git a/src/decode.rs b/src/decode.rs
+index 5650ff8..3209a93 100644
+--- a/src/decode.rs
++++ b/src/decode.rs
+@@ -232,6 +232,52 @@ pub fn hex_decode<'a>(src: &[u8], dst: &'a mut [u8]) -> Result<&'a mut [u8], Err
+     hex_decode_with_case(src, dst, CheckCase::None)
+ }
+ 
++/// Decodes a mixed-case hex prefix, allowing a final unpaired digit.
++///
++/// Each pair produces one byte. An unpaired digit occupies the high half of
++/// the final byte and the low half is zero. Keep `src.len()` to distinguish
++/// prefixes such as `abc` and `abc0`, which decode to the same bytes.
++///
++/// Returns only the written part of `dst`. Spare bytes and the entire
++/// destination on error are left unchanged. Empty input succeeds.
++///
++/// # Errors
++///
++/// Returns [`Error::OutputTooSmall`] if `dst` has fewer than
++/// `src.len().div_ceil(2)` bytes. Otherwise, returns [`Error::InvalidChar`]
++/// for the first invalid byte. Only ASCII hex digits are accepted, without `0x`.
++///
++/// ```
++/// let mut dst = [0; 2];
++/// let bytes = faster_hex::hex_decode_prefix(b"aBc", &mut dst)?;
++/// assert_eq!(bytes, [0xab, 0xc0]);
++/// assert_eq!(faster_hex::Hex::new(bytes).leading_digits(3).to_string(), "abc");
++/// # Ok::<(), faster_hex::Error>(())
++/// ```
++#[inline(always)]
++pub fn hex_decode_prefix<'a>(src: &[u8], dst: &'a mut [u8]) -> Result<&'a mut [u8], Error> {
++    if src.len().is_multiple_of(2) {
++        return hex_decode(src, dst);
++    }
++    let pairs = src.len() / 2;
++    let required = pairs + 1;
++    let dst = dst
++        .get_mut(..required)
++        .ok_or(Error::OutputTooSmall { required })?;
++    let index = pairs * 2;
++    let byte = src[index];
++    let even = &src[..index];
++    let last = UNHEX[usize::from(byte)];
++    if last == NIL {
++        // Report earlier errors without committing the valid pairs.
++        validate::diagnose_invalid(even)?;
++        return Err(Error::InvalidChar { index, byte });
++    }
++    hex_decode(even, &mut dst[..pairs])?;
++    dst[pairs] = last << 4;
++    Ok(dst)
++}
++
+ /// Decodes all of `src` into `dst` using an explicit letter-case policy.
+ ///
+ /// The size, borrowing and destination-preservation guarantees are identical to
+diff --git a/src/lib.rs b/src/lib.rs
+index fd2e2c6..d89fcb9 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -24,6 +24,7 @@
+ //! | --- | --- |
+ //! | Encode into a byte buffer | [`hex_encode`], [`hex_encode_upper`], [`hex_encode_uninit`], [`hex_encode_upper_uninit`] |
+ //! | Decode into a byte buffer | [`hex_decode`], [`hex_decode_with_case`] |
++//! | Decode a prefix with any digit count | [`hex_decode_prefix`] |
+ //! | Decode an exact-length array | [`hex_decode_array`], [`hex_decode_array_with_case`] |
+ //! | Format borrowed bytes into text | [`Hex`] with [`Display`](core::fmt::Display), [`LowerHex`](core::fmt::LowerHex) or [`UpperHex`](core::fmt::UpperHex) |
+ //! | Write raw hex digits directly to any [`fmt::Write`](core::fmt::Write) | [`Hex::write_to`], [`Hex::write_upper_to`], [`LeadingDigits::write_to`], [`LeadingDigits::write_upper_to`] |
+@@ -41,9 +42,10 @@
+ //! # Conversion contracts
+ //!
+ //! Encoding writes two ASCII digits per input byte. Decoding consumes the complete
+-//! input and requires an even number of ASCII hex digits. Both preserve leading
+-//! zeroes and byte order; neither treats the input as an integer. Slice and owned
+-//! decoders reject `0x` prefixes, whitespace, separators and non-ASCII characters.
++//! input in pairs. Only [`hex_decode_prefix`] accepts an unpaired final digit
++//! and fills the low nibble with zero. Both directions preserve leading zeroes
++//! and byte order. Slice and owned decoders reject `0x` prefixes, whitespace,
++//! separators and non-ASCII characters.
+ //! Serde adapters have their own explicit prefix policies.
+ //!
+ //! Successful slice conversions return exactly the written prefix, borrowing only
+@@ -51,7 +53,7 @@
+ //! succeed. Every slice conversion error preserves the entire destination, even
+ //! when invalid input occurs after a long valid prefix.
+ //!
+-//! [`Error`] exposes byte positions and required or exact lengths. Slice decoding
++//! [`Error`] exposes byte positions and required or exact lengths. [`hex_decode`]
+ //! checks odd input, destination capacity, then characters. Array decoding checks
+ //! odd input, exact decoded length, then characters. Each function documents its
+ //! full error contract. [`hex_check`] checks characters only and can accept odd
+@@ -203,7 +205,7 @@ mod serde;
+ 
+ pub use crate::decode::{
+     hex_check, hex_check_with_case, hex_decode, hex_decode_array, hex_decode_array_with_case,
+-    hex_decode_with_case, hex_validate, CheckCase,
++    hex_decode_prefix, hex_decode_with_case, hex_validate, CheckCase,
+ };
+ pub use crate::encode::{hex_encode, hex_encode_uninit, hex_encode_upper, hex_encode_upper_uninit};
+ 
+diff --git a/src/tests/guarded.rs b/src/tests/guarded.rs
+index f67c4e4..101070f 100644
+--- a/src/tests/guarded.rs
++++ b/src/tests/guarded.rs
+@@ -176,6 +176,38 @@ fn selected_digits_stop_at_the_edge_of_both_slices() {
+     }
+ }
+ 
++#[test]
++fn decode_prefix_stops_at_both_guard_pages() {
++    let mut source = Guarded::new();
++    let mut destination = Guarded::new();
++    for len in (0usize..=66).chain(127..=131) {
++        for source_end in [false, true] {
++            let src = source.slice_mut(len, source_end);
++            for destination_end in [false, true] {
++                let dst = destination.slice_mut(len.div_ceil(2), destination_end);
++                src.fill(b'b');
++                dst.fill(0xa5);
++                let bytes = crate::hex_decode_prefix(src, dst).unwrap();
++                assert_eq!(bytes.len(), len.div_ceil(2));
++                assert!(bytes[..len / 2].iter().all(|&b| b == 0xbb));
++                if !len.is_multiple_of(2) {
++                    assert_eq!(bytes[len / 2], 0xb0);
++                    src[len - 1] = b'g';
++                    dst.fill(0xa5);
++                    assert_eq!(
++                        crate::hex_decode_prefix(src, dst),
++                        Err(Error::InvalidChar {
++                            index: len - 1,
++                            byte: b'g'
++                        }),
++                    );
++                    assert!(dst.iter().all(|&b| b == 0xa5));
++                }
++            }
++        }
++    }
++}
++
+ #[test]
+ fn independent_decode_lengths_stop_at_guard_pages() {
+     // The old unchecked entry could load 64 source bytes solely because dst
+diff --git a/tests/public_api.rs b/tests/public_api.rs
+index c9c7c77..26ed39a 100644
+--- a/tests/public_api.rs
++++ b/tests/public_api.rs
+@@ -1,7 +1,7 @@
+ use core::mem::MaybeUninit;
+ use faster_hex::{
+-    hex_check, hex_check_with_case, hex_decode, hex_decode_with_case, hex_encode,
+-    hex_encode_uninit, hex_encode_upper, hex_encode_upper_uninit, CheckCase, Error,
++    hex_check, hex_check_with_case, hex_decode, hex_decode_prefix, hex_decode_with_case,
++    hex_encode, hex_encode_uninit, hex_encode_upper, hex_encode_upper_uninit, CheckCase, Error,
+ };
+ use proptest::prelude::*;
+ 
+@@ -181,6 +181,51 @@ fn errors_have_stable_precedence_and_do_not_write() {
+     assert_eq!(CheckCase::default(), CheckCase::None);
+ }
+ 
++#[test]
++fn decode_prefix_preserves_digit_order_and_spare_bytes() {
++    let mut dst = [0xa5; 4];
++    assert!(hex_decode_prefix(b"", &mut dst).unwrap().is_empty());
++    assert_eq!(dst, [0xa5; 4]);
++    assert_eq!(hex_decode_prefix(b"aBc", &mut dst).unwrap(), [0xab, 0xc0]);
++    assert_eq!(dst, [0xab, 0xc0, 0xa5, 0xa5]);
++    assert_eq!(hex_decode_prefix(b"abc0", &mut dst).unwrap(), [0xab, 0xc0]);
++    assert_eq!(hex_decode_prefix(b"0F1", &mut dst).unwrap(), [0x0f, 0x10]);
++    for byte in 0..=255 {
++        let mut dst = [0xa5; 2];
++        let result = hex_decode_prefix(&[byte], &mut dst);
++        if let Some(nibble) = value(byte, CheckCase::None) {
++            assert_eq!(result.unwrap(), [nibble << 4]);
++            assert_eq!(dst[1], 0xa5);
++        } else {
++            assert_invalid(result.unwrap_err(), 0, byte);
++            assert_eq!(dst, [0xa5; 2]);
++        }
++    }
++}
++
++#[test]
++fn decode_prefix_checks_capacity_then_the_first_invalid_digit_without_writes() {
++    let mut dst = [0xa5; 67];
++    assert_capacity(hex_decode_prefix(b"zzg", &mut dst[..1]).unwrap_err(), 2);
++    assert_invalid(hex_decode_prefix(b"zzg", &mut dst).unwrap_err(), 0, b'z');
++    assert_invalid(hex_decode_prefix(b"aBg", &mut dst).unwrap_err(), 2, b'g');
++    assert_invalid(hex_decode_prefix(b"0x1", &mut dst).unwrap_err(), 1, b'x');
++    assert_eq!(dst, [0xa5; 67]);
++
++    let mut text = [b'a'; 131];
++    for last in [b'f', b'!'] {
++        text[130] = last;
++        for index in [0, 1, 15, 16, 31, 32, 63, 64, 127, 128, 129] {
++            text[index] = 0xff;
++            assert_invalid(hex_decode_prefix(&text, &mut dst).unwrap_err(), index, 0xff);
++            assert_eq!(dst, [0xa5; 67]);
++            text[index] = b'a';
++        }
++    }
++    assert_invalid(hex_decode_prefix(&text, &mut dst).unwrap_err(), 130, b'!');
++    assert_eq!(dst, [0xa5; 67]);
++}
++
+ #[test]
+ fn whole_input_validation_reports_the_first_invalid_byte() {
+     use faster_hex::hex_validate;
