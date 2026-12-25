@@ -1,0 +1,38 @@
+--- a/src/decode.rs
++++ b/src/decode.rs
+@@ -395,7 +395,18 @@
+ #[cfg_attr(docsrs, doc(cfg(feature = "alloc")))]
+ #[inline]
+ pub fn hex_decode_vec(src: &[u8]) -> Result<alloc::vec::Vec<u8>, Error> {
+-    hex_decode_vec_with_case(src, CheckCase::None)
++    if !src.len().is_multiple_of(2) {
++        return Err(Error::OddLength);
++    }
++    let len = src.len() / 2;
++    if len < 128 {
++        let mut bytes = alloc::vec![0; len];
++        hex_decode(src, &mut bytes)?;
++        return Ok(bytes);
++    }
++    let mut bytes = alloc::vec::Vec::with_capacity(len);
++    append_checked(src, &mut bytes)?;
++    Ok(bytes)
+ }
+ 
+ /// Decodes the complete input into a new vector using a letter-case policy.
+@@ -720,6 +731,15 @@
+     src: &[u8],
+     dst: &'a mut alloc::vec::Vec<u8>,
+ ) -> Result<&'a mut [u8], Error> {
++    append_checked(src, dst)
++}
++
++#[cfg(feature = "alloc")]
++#[inline(always)]
++fn append_checked<'a>(
++    src: &[u8],
++    dst: &'a mut alloc::vec::Vec<u8>,
++) -> Result<&'a mut [u8], Error> {
+     if !src.len().is_multiple_of(2) {
+         return Err(Error::OddLength);
+     }
