@@ -24,9 +24,10 @@ if usejson:cases+=' b32 c32 j20 j32 j64 j128 j256 j512 j1024 j1025 j4096 j65536 
 if scenario=='even':cases=['d'+str(k) for k in (0,2,4,6,8,10,12,14,16,18,20,28,32,34,40,48,62,64,66,128,256,1024)]
 if scenario=='odd':cases=['d'+str(k) for k in (1,3,5,7,9,11,13,15,17,19,23,31,33,39,41,63,65,127,255,1023)]
 if scenario=='prefix':cases=['d'+str(k) for k in (1,4,5,6,7,8,9,11,12,13,15,16,17,20,31,32,33,39,40,41,63,64)]
+if scenario=='solo':cases='v20 v32 v64 v128 v512 v4096 v65536 k20 k32 k64'.split()
 if 'CASES' in e:cases=e['CASES'].split()
 pref=scenario in ('even','odd','prefix')
-root=here/('prefix' if pref else 'json' if usejson else 'std' if std else 'alloc')
+root=here/('solo' if scenario=='solo' else 'prefix' if pref else 'json' if usejson else 'std' if std else 'alloc')
 app=root/'app'
 lib=root/'codec'
 app.mkdir(parents=True,exist_ok=True)
@@ -62,6 +63,7 @@ def build(tag):
     for file in ['src/lib.rs','src/decode.rs','src/serde.rs','src/decode/append.rs']:
         p=lib/file
         if p.read_bytes()!=(src/file).read_bytes():shutil.copyfile(src/file,p)
+    if scenario=='solo':shutil.copyfile(P/'solo.rs',app/'main.rs')
     if pref:
         if tag=='base':route='hex_decode(src,dst)'
         elif tag=='pad':route="""if src.len().is_multiple_of(2){return hex_decode(src,dst);}
@@ -103,3 +105,5 @@ for k in cases:
         d=[100*(row[v][k]/row[variants[0]][k]-1) for row in data]
         vals.append('%+.2f/%d'%(md(d),sum(z>0 for z in d)))
     print(*vals)
+    if k=='v20':
+        for v in variants:print('RAW20',v,' '.join('%.1f'%row[v][k] for row in data))

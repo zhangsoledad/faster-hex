@@ -1,4 +1,5 @@
 use std::{time::Instant,hint::black_box as bb};
+#[allow(unused_imports)]
 use faster_hex::{hex_decode,Error};
 #[inline]
 fn decode<'a>(src:&[u8],dst:&'a mut[u8])->Result<&'a mut[u8],Error>{

@@ -43,6 +43,7 @@ fn main(){
         let mut text=faster_hex::hex_string(&bytes).into_bytes();
         if kind!="l"{for x in text.iter_mut().step_by(3){x.make_ascii_uppercase();}}
         let mut out=vec![0u8;n];
+        #[allow(unused_mut)]
         let mut runs=(1_000_000/(n+1)).clamp(24,20000);
         let f=match kind{
             "v"=>{assert_eq!(hex_decode_vec(&text).unwrap(),bytes);timed::<0>},
