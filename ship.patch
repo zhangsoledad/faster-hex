@@ -32,6 +32,16 @@
  a usable `&mut str` and leaves the vector's length unchanged.
  
  If `n` exceeds the available digits, the prefix covers the whole input.
+--- a/ci/consumer.rs
++++ b/ci/consumer.rs
+@@ -81,6 +81,7 @@
+ const _: EncodeUninit = faster_hex::hex_encode_uninit;
+ const _: EncodeUninit = faster_hex::hex_encode_upper_uninit;
+ const _: Decode = faster_hex::hex_decode;
++const _: Decode = faster_hex::hex_decode_prefix;
+ const _: DecodeCase = faster_hex::hex_decode_with_case;
+ const _: fn(&[u8]) -> bool = faster_hex::hex_check;
+ const _: fn(&[u8]) -> Result<(), Error> = faster_hex::hex_validate;
 --- a/fuzz/common.rs
 +++ b/fuzz/common.rs
 @@ -1,6 +1,6 @@
@@ -274,6 +284,54 @@
          let (error, count) = measure(|| faster_hex::hex_decode_vec(b"g"));
          assert_eq!(error, Err(faster_hex::Error::OddLength));
          assert_eq!(count, 0);
+--- a/tests/owned_decode.rs
++++ b/tests/owned_decode.rs
+@@ -182,11 +182,11 @@
+ 
+ #[cfg(feature = "alloc")]
+ #[test]
+-fn append_covers_every_short_block_and_tail_error_position() {
+-    use faster_hex::hex_decode_append;
++fn vec_and_append_cover_short_blocks_and_tail_errors() {
++    use faster_hex::{hex_decode_append, hex_decode_vec};
+     // Exercise every scalar, short, bounded, 64B/128B block and overlapping-tail length.
+     let sizes: Vec<usize> = if cfg!(miri) {
+-        vec![0, 1, 7, 8, 15, 16, 17, 31, 32, 33, 64, 65, 128, 129]
++        vec![0, 1, 7, 8, 15, 16, 17, 31, 32, 33, 64, 65, 127, 128, 129]
+     } else {
+         (0..=130).collect()
+     };
+@@ -199,6 +199,7 @@
+                 byte.make_ascii_uppercase();
+             }
+         }
++        assert_eq!(hex_decode_vec(&mixed).unwrap(), bytes);
+         let mut fresh = Vec::new();
+         assert_eq!(hex_decode_append(&mixed, &mut fresh).unwrap(), bytes);
+         assert_eq!(fresh, bytes);
+@@ -217,7 +218,7 @@
+         let exhaustive = !cfg!(miri)
+             && matches!(
+                 size,
+-                1 | 7 | 8 | 15 | 16 | 17 | 31 | 32 | 33 | 64 | 65 | 128 | 129
++                1 | 7 | 8 | 15 | 16 | 17 | 31 | 32 | 33 | 64 | 65 | 127 | 128 | 129
+             );
+         let positions: Vec<usize> = if exhaustive {
+             (0..mixed.len()).collect()
+@@ -230,10 +231,9 @@
+             let orig_last = mixed[last];
+             mixed[last] = 0xff;
+             mixed[pos] = b'!';
+-            assert!(matches!(
+-                hex_decode_append(&mixed, &mut reused),
+-                Err(Error::InvalidChar { index, byte: b'!', .. }) if index == pos
+-            ));
++            let error = hex_decode_append(&mixed, &mut reused).unwrap_err();
++            assert!(matches!(error, Error::InvalidChar { index, byte: b'!', .. } if index == pos));
++            assert_eq!(hex_decode_vec(&mixed), Err(error));
+             assert_eq!(reused, [0xde, 0xad, 0x42]);
+             mixed[pos] = orig;
+             mixed[last] = orig_last;
 --- a/tests/public_api.rs
 +++ b/tests/public_api.rs
 @@ -1,7 +1,7 @@
